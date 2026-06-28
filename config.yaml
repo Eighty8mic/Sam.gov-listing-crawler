@@ -1,0 +1,88 @@
+schedule:
+  interval_hours: 6          # How often to check for new opportunities
+
+search:
+  days_back: 2               # Rolling window: fetch postings from the last N days
+  active_only: true          # Only return active/open opportunities
+
+  # Leave lists empty [] to get ALL opportunities (no filter applied)
+  keywords: []
+  # keywords:
+  #   - "IT services"
+  #   - "cybersecurity"
+  #   - "software development"
+
+  naics_codes:
+    # --- Janitorial / Facilities (core) ---
+    - "561720"   # Janitorial Services (primary)
+    - "561740"   # Carpet & Upholstery Cleaning Services
+    - "561790"   # Other Services to Buildings and Dwellings
+    - "561210"   # Facilities Support Services (bundled O&M)
+
+    # --- Grounds & Outdoor ---
+    - "561730"   # Landscaping / Grounds Maintenance
+    - "238910"   # Site Preparation Contractors (grading, clearing, drainage)
+    - "562111"   # Solid Waste Collection (trash / recycling pickup)
+
+    # --- Building Trades (licensed subs do the work) ---
+    - "238210"   # Electrical Contractors & Wiring Installation
+    - "238220"   # Plumbing, Heating & Air-Conditioning (HVAC) Contractors
+    - "238320"   # Painting & Wall Covering Contractors
+    - "238350"   # Finish Carpentry Contractors (millwork, minor interior)
+    - "238990"   # All Other Specialty Trade Contractors (catch-all minor repairs)
+
+    # --- Pest Control ---
+    - "561710"   # Exterminating & Pest Control Services
+
+    # --- Security Services ---
+    - "561612"   # Security Guards & Patrol Services
+    - "561621"   # Security Systems Services (access control, cameras, alarms)
+
+    # --- Food & Dining (base dining facilities) ---
+    - "722310"   # Food Service Contractors
+
+    # --- Laundry / Linen (VA hospitals, military barracks) ---
+    - "812331"   # Linen Supply
+    - "812332"   # Industrial Launderers
+
+    # --- Moving & Relocation ---
+    - "484210"   # Used Household & Office Goods Moving (gov't office moves)
+
+    # --- Equipment & Facility Maintenance ---
+    - "811310"   # Commercial & Industrial Machinery Repair & Maintenance
+    - "811412"   # Appliance Repair & Maintenance (kitchen equipment, HVAC units)
+
+    # --- Environmental / Remediation ---
+    - "562910"   # Remediation Services (site cleanup, hazmat response)
+
+  # Set-aside filter — leave blank for all, or use one of:
+  #   "Small Business", "8(a) Set-Aside", "HUBZone Set-Aside",
+  #   "Women-Owned Small Business", "Service-Disabled Veteran-Owned Small Business"
+  set_aside: ""
+
+output:
+  csv_path: "data/leads.csv"
+  new_file_per_run: false    # true = timestamped file each run, false = append to one file
+
+  google_sheets:
+    enabled: false
+    # Sheet ID is the long string in the Google Sheets URL between /d/ and /edit
+    # sheet_id and credentials_path are read from .env (GOOGLE_SHEETS_ID, GOOGLE_CREDENTIALS_PATH)
+
+alerts:
+  enabled: true
+  smtp_host: "smtp.gmail.com"
+  smtp_port: 587
+  # from/to/credentials are read from .env (SMTP_USER, SMTP_PASSWORD, ALERT_TO)
+
+watch:
+  enabled: true
+  # Track specific solicitations and alert when they change — e.g. a presolicitation
+  # turns into a live RFQ, documents are attached, the type changes, or the deadline
+  # moves. Uses the same SMTP settings as `alerts` above (SMTP_* / ALERT_TO in .env).
+  shred_on_new_docs: true                              # when new documents post, auto-run the RFP shredder
+  shredder_script: "C:/Users/School/rfp-shredder/shred.py"
+  deadline_alert_days: [7, 3, 1]                       # send reminder N days before response deadline
+  solicitations:
+    - number: "W9123826QA017"
+      label: "Success Lake Office Janitorial — USACE Sacramento (Tulare County)"
