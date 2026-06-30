@@ -3,8 +3,10 @@ Dee be Industries — SAM.gov Bid Dashboard
 Run: streamlit run dashboard.py
 """
 
+import base64
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import date, datetime
@@ -22,6 +24,7 @@ LEADS_CSV      = BASE / "data" / "leads.csv"
 INTAKE_DIR     = BASE / "data" / "rfq_intake"
 CONFIG_F       = BASE / "config.yaml"
 TEMPLATES_DIR  = Path(r"C:\Users\School\Documents\deebeindustries.com\Proposal Templates")
+LIBRARY_F      = BASE / "data" / "template_library.json"
 
 # ── Lookup tables ──────────────────────────────────────────────────────────────
 NAICS_LABELS = {
@@ -169,6 +172,64 @@ def status_pill(status: str) -> str:
 def open_file(path: Path):
     """Open a file with its default Windows application."""
     os.startfile(str(path))
+
+# ── Document / template helpers ────────────────────────────────────────────────
+def show_pdf_viewer(pdf_path: Path):
+    size_mb = pdf_path.stat().st_size / (1024 * 1024)
+    if size_mb > 10:
+        st.warning(f"PDF is {size_mb:.1f} MB — too large to embed inline.")
+        if st.button("Open in default viewer", key=f"opdf_{pdf_path.name}"):
+            open_file(pdf_path)
+        return
+    b64 = base64.b64encode(pdf_path.read_bytes()).decode()
+    st.markdown(
+        f'<iframe src="data:application/pdf;base64,{b64}" '
+        f'width="100%" height="720px" '
+        f'style="border:1px solid #444;border-radius:6px;"></iframe>',
+        unsafe_allow_html=True,
+    )
+
+def highlight_placeholders(text: str) -> str:
+    """Wrap {{PLACEHOLDER}} tokens in a colored span for markdown preview."""
+    return re.sub(
+        r"(\{\{[A-Z0-9_]+\}\})",
+        r'<mark style="background:#ff6b2b33;color:#ff8c42;'
+        r'padding:1px 4px;border-radius:3px;font-family:monospace">\1</mark>',
+        text,
+    )
+
+def list_templates() -> list[Path]:
+    """All editable files in the templates directory, sorted by name."""
+    if not TEMPLATES_DIR.exists():
+        return []
+    return sorted(
+        p for p in TEMPLATES_DIR.iterdir()
+        if p.suffix.lower() in {".md", ".txt", ".csv"} and not p.name.startswith(".")
+    )
+
+def list_all_template_files() -> list[Path]:
+    """All files in templates dir including xlsx."""
+    if not TEMPLATES_DIR.exists():
+        return []
+    return sorted(
+        p for p in TEMPLATES_DIR.iterdir()
+        if p.suffix.lower() in {".md", ".txt", ".csv", ".xlsx"} and not p.name.startswith(".")
+    )
+
+def load_library() -> dict:
+    return json.loads(LIBRARY_F.read_text()) if LIBRARY_F.exists() else {}
+
+def save_library(lib: dict):
+    LIBRARY_F.parent.mkdir(parents=True, exist_ok=True)
+    LIBRARY_F.write_text(json.dumps(lib, indent=2))
+
+def read_template(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+def write_template(path: Path, content: str):
+    path.write_text(content, encoding="utf-8")
+
+READONLY_MATRIX_COLS = {"#", "section", "obligation", "category", "requirement", "reference"}
 
 # ── Header ─────────────────────────────────────────────────────────────────────
 hdr_l, hdr_r = st.columns([7, 2])
@@ -410,83 +471,130 @@ with tab_docs:
     ws       = load_watch_state()
     pipeline = load_pipeline()
 
-    doc_col, tmpl_col = st.columns([3, 2])
+    sol_sub, tmpl_sub = st.tabs(["📄 Solicitation Documents", "📝 Proposal Templates"])
 
-    # ── Left: Intake documents ─────────────────────────────────────────────────
-    with doc_col:
-        st.subheader("Solicitation Documents")
-
+    # ══ Sub-tab A: Solicitation docs ══════════════════════════════════════════
+    with sol_sub:
         intake_solnums = sorted(d.name for d in INTAKE_DIR.iterdir() if d.is_dir()) \
             if INTAKE_DIR.exists() else []
 
         if not intake_solnums:
             st.info("No documents downloaded yet. The watcher fetches attachments automatically.")
         else:
-            sol_map = {f"{ws.get(s,{}).get('label',s)} ({s})": s for s in intake_solnums}
-            chosen_label = st.selectbox("Select solicitation", list(sol_map.keys()), key="docs_sol")
-            chosen = sol_map[chosen_label]
-
-            files = get_intake_files(chosen)
-            pip   = pipeline.get(chosen, {"docs_reviewed": []})
-            reviewed = set(pip.get("docs_reviewed", []))
+            sol_map    = {f"{ws.get(s,{}).get('label',s)} ({s})": s for s in intake_solnums}
+            chosen_lbl = st.selectbox("Solicitation", list(sol_map.keys()), key="docs_sol")
+            chosen     = sol_map[chosen_lbl]
+            files      = get_intake_files(chosen)
+            pip        = pipeline.get(chosen, {"docs_reviewed": []})
+            reviewed   = set(pip.get("docs_reviewed", []))
 
             pdfs = [f for f in files if f.suffix.lower() == ".pdf"]
             csvs = [f for f in files if f.suffix.lower() == ".csv"]
 
-            # PDF list
+            # ── PDF viewer ────────────────────────────────────────────────────
             if pdfs:
-                st.markdown("**📄 PDF Documents**")
-                for pdf in pdfs:
-                    pc1, pc2, pc3 = st.columns([5, 1, 2])
-                    with pc1:
-                        st.write(pdf.name)
-                    with pc2:
-                        st.caption(f"{pdf.stat().st_size//1024} KB")
-                    with pc3:
-                        is_rev = pdf.name in reviewed
-                        chk = st.checkbox("Reviewed", value=is_rev, key=f"rev_{chosen}_{pdf.name}")
-                        if chk:
-                            reviewed.add(pdf.name)
-                        else:
-                            reviewed.discard(pdf.name)
+                st.markdown("#### PDF Documents")
+                pdf_names  = [p.name for p in pdfs]
+                chosen_pdf = st.selectbox("Select PDF", pdf_names, key="docs_pdf_sel") \
+                    if len(pdfs) > 1 else pdf_names[0]
+                pdf_path   = INTAKE_DIR / chosen / chosen_pdf
 
-            # Compliance matrices
-            if csvs:
-                st.markdown("**📊 Compliance Matrices**")
-                matrix_choice = st.selectbox(
-                    "View matrix", [f.name for f in csvs], key="docs_matrix_sel"
-                ) if len(csvs) > 1 else csvs[0].name
-
-                csv_path = INTAKE_DIR / chosen / matrix_choice
-                if csv_path.exists():
-                    mdf = pd.read_csv(csv_path)
-
-                    # Summary metrics
-                    total = len(mdf)
-                    compliant_col = next((c for c in mdf.columns if "compliant" in c.lower()), None)
-                    filled = int(mdf[compliant_col].notna().sum()) if compliant_col else 0
-                    mc1, mc2, mc3 = st.columns(3)
-                    mc1.metric("Requirements", total)
-                    mc2.metric("Compliance Marked", filled)
-                    mc3.metric("Remaining", total - filled)
-
-                    # Category filter
-                    if "category" in mdf.columns:
-                        cat_opts = ["All"] + sorted(mdf["category"].dropna().unique().tolist())
-                        cat_sel  = st.selectbox("Filter by Category", cat_opts, key="docs_cat")
-                        if cat_sel != "All":
-                            mdf = mdf[mdf["category"] == cat_sel]
-
-                    st.dataframe(mdf, use_container_width=True, hide_index=True)
-
-                    is_rev = matrix_choice in reviewed
-                    if st.checkbox("Mark this matrix as reviewed ✓", value=is_rev, key=f"mrev_{chosen}_{matrix_choice}"):
-                        reviewed.add(matrix_choice)
+                rev_col, sz_col = st.columns([3, 1])
+                with sz_col:
+                    st.caption(f"{pdf_path.stat().st_size // 1024} KB")
+                with rev_col:
+                    is_rev = chosen_pdf in reviewed
+                    if st.checkbox("Mark as reviewed ✓", value=is_rev, key=f"rev_{chosen}_{chosen_pdf}"):
+                        reviewed.add(chosen_pdf)
                     else:
-                        reviewed.discard(matrix_choice)
+                        reviewed.discard(chosen_pdf)
 
+                show_pdf_viewer(pdf_path)
+
+            # ── Compliance matrix editor ──────────────────────────────────────
+            if csvs:
+                st.markdown("#### Compliance Matrices")
+                csv_names  = [f.name for f in csvs]
+                chosen_csv = st.selectbox("Select matrix", csv_names, key="docs_csv_sel") \
+                    if len(csvs) > 1 else csv_names[0]
+                csv_path   = INTAKE_DIR / chosen / chosen_csv
+
+                mdf = pd.read_csv(csv_path, dtype=str).fillna("")
+
+                # Stats
+                comp_col = next((c for c in mdf.columns if "compliant" in c.lower()), None)
+                total    = len(mdf)
+                filled   = int((mdf[comp_col] != "").sum()) if comp_col else 0
+                mc1, mc2, mc3 = st.columns(3)
+                mc1.metric("Requirements", total)
+                mc2.metric("Answered", filled)
+                mc3.metric("Remaining", total - filled)
+
+                # Category filter
+                cat_sel = "All"
+                view_df = mdf.copy()
+                if "category" in mdf.columns:
+                    cat_opts = ["All"] + sorted(mdf["category"].dropna().unique().tolist())
+                    cat_sel  = st.selectbox("Filter by category", cat_opts, key="docs_cat")
+                    if cat_sel != "All":
+                        view_df = mdf[mdf["category"] == cat_sel].copy()
+
+                # Column config — lock source cols, enable answer cols
+                col_cfg = {}
+                for c in mdf.columns:
+                    if c.lower() in {col.lower() for col in READONLY_MATRIX_COLS}:
+                        col_cfg[c] = st.column_config.TextColumn(c, disabled=True, width="medium")
+                if comp_col:
+                    col_cfg[comp_col] = st.column_config.SelectboxColumn(
+                        comp_col, options=["", "Y", "N", "N/A"], width="small"
+                    )
+                prop_loc = next((c for c in mdf.columns if "location" in c.lower()), None)
+                if prop_loc:
+                    col_cfg[prop_loc] = st.column_config.TextColumn(prop_loc, width="large")
+
+                edited_view = st.data_editor(
+                    view_df, use_container_width=True, hide_index=True,
+                    column_config=col_cfg, key=f"matrix_editor_{chosen}_{chosen_csv}",
+                    num_rows="fixed",
+                )
+
+                # Merge filtered edits back into full df
+                if cat_sel != "All":
+                    for idx, row in edited_view.iterrows():
+                        mdf.loc[idx] = row
+
+                sc1, sc2 = st.columns([2, 3])
+                with sc1:
+                    if st.button("💾 Save Matrix", key=f"save_matrix_{chosen_csv}",
+                                 use_container_width=True):
+                        save_df = edited_view if cat_sel == "All" else mdf
+                        save_df.to_csv(csv_path, index=False)
+                        reviewed.add(chosen_csv)
+                        pipeline[chosen] = {
+                            **pip,
+                            "docs_reviewed": sorted(reviewed | {chosen_csv}),
+                            "label": ws.get(chosen, {}).get("label", chosen),
+                            "last_updated": datetime.now().isoformat(timespec="seconds"),
+                        }
+                        save_pipeline(pipeline)
+                        st.success(f"Saved {chosen_csv}")
+                with sc2:
+                    save_name = st.text_input(
+                        "Save as template",
+                        value=f"{chosen}_{chosen_csv.replace('_matrix.csv','')}",
+                        key=f"csv_tmpl_name_{chosen_csv}",
+                        label_visibility="collapsed",
+                        placeholder="Save as template name…",
+                    )
+                    if st.button("📋 Save as Template", key=f"csv_as_tmpl_{chosen_csv}",
+                                 use_container_width=True):
+                        dest = TEMPLATES_DIR / f"{save_name}.csv"
+                        edited_view.to_csv(dest, index=False)
+                        st.success(f"Saved template: {dest.name}")
+
+            # Review progress save
             if files:
-                if st.button("💾 Save Review Progress", key="docs_save"):
+                if st.button("💾 Save Review Progress", key="docs_rev_save"):
                     pipeline[chosen] = {
                         **pip,
                         "docs_reviewed": sorted(reviewed),
@@ -496,29 +604,149 @@ with tab_docs:
                     save_pipeline(pipeline)
                     st.success(f"{len(reviewed)}/{len(files)} files marked as reviewed.")
 
-    # ── Right: Proposal templates ──────────────────────────────────────────────
-    with tmpl_col:
-        st.subheader("Proposal Templates")
-        if TEMPLATES_DIR.exists():
-            for fname, (icon, label) in TEMPLATE_FILES.items():
-                fpath = TEMPLATES_DIR / fname
-                with st.container():
-                    tl, tr = st.columns([4, 1])
-                    with tl:
-                        st.markdown(f"{icon} **{label}**")
-                        st.caption(fname)
-                    with tr:
-                        if fpath.exists():
-                            if st.button("Open", key=f"tmpl_{fname}", use_container_width=True):
-                                try:
-                                    open_file(fpath)
-                                except Exception as e:
-                                    st.error(str(e))
-                        else:
-                            st.caption("—")
-                    st.write("")
+    # ══ Sub-tab B: Proposal Templates ════════════════════════════════════════
+    with tmpl_sub:
+        if not TEMPLATES_DIR.exists():
+            st.error(f"Templates directory not found: `{TEMPLATES_DIR}`")
         else:
-            st.warning(f"Templates directory not found:\n`{TEMPLATES_DIR}`")
+            all_tmpl_files = list_all_template_files()
+
+            # Selector + New Template button
+            th1, th2 = st.columns([5, 2])
+            with th1:
+                tmpl_names = [f.name for f in all_tmpl_files]
+                if not tmpl_names:
+                    st.info("No templates found.")
+                    chosen_tmpl_name = None
+                else:
+                    chosen_tmpl_name = st.selectbox("Select template", tmpl_names, key="tmpl_sel")
+            with th2:
+                st.write("")
+                st.write("")
+                if st.button("➕ New Blank Template", use_container_width=True):
+                    st.session_state["new_tmpl_mode"] = True
+
+            # New template creation form
+            if st.session_state.get("new_tmpl_mode"):
+                nn1, nn2 = st.columns([4, 2])
+                with nn1:
+                    new_tmpl_name = st.text_input(
+                        "Template filename (no extension)", key="new_tmpl_name",
+                        placeholder="e.g. Tech_Volume_SecurityServices"
+                    )
+                with nn2:
+                    st.write("")
+                    st.write("")
+                    if st.button("Create", key="create_tmpl") and new_tmpl_name.strip():
+                        new_path = TEMPLATES_DIR / f"{new_tmpl_name.strip()}.md"
+                        if not new_path.exists():
+                            write_template(new_path, f"# {new_tmpl_name}\n\n{{{{PLACEHOLDER}}}}\n")
+                            st.session_state["new_tmpl_mode"] = False
+                            st.success(f"Created {new_path.name}")
+                            st.rerun()
+                        else:
+                            st.error("File already exists.")
+
+            if not tmpl_names:
+                st.stop()
+
+            chosen_tmpl = TEMPLATES_DIR / chosen_tmpl_name
+            suffix      = chosen_tmpl.suffix.lower()
+
+            st.divider()
+
+            # ── Markdown / text editor ────────────────────────────────────────
+            if suffix in (".md", ".txt"):
+                content = read_template(chosen_tmpl)
+
+                view_tab, edit_tab = st.tabs(["👁️ Preview", "✏️ Edit"])
+
+                with view_tab:
+                    highlighted = highlight_placeholders(content)
+                    st.markdown(highlighted, unsafe_allow_html=True)
+
+                with edit_tab:
+                    placeholders = re.findall(r"\{\{[A-Z0-9_]+\}\}", content)
+                    if placeholders:
+                        unique_ph = sorted(set(placeholders))
+                        st.info(
+                            f"**{len(unique_ph)} placeholder(s) to fill:** "
+                            + "  ·  ".join(f"`{p}`" for p in unique_ph)
+                        )
+
+                    edited_content = st.text_area(
+                        "Edit template",
+                        value=content,
+                        height=600,
+                        key=f"editor_{chosen_tmpl_name}",
+                        label_visibility="collapsed",
+                    )
+
+                    ea1, ea2, ea3 = st.columns([2, 3, 2])
+                    with ea1:
+                        if st.button("💾 Save", use_container_width=True,
+                                     key=f"save_tmpl_{chosen_tmpl_name}"):
+                            write_template(chosen_tmpl, edited_content)
+                            st.success(f"Saved {chosen_tmpl_name}")
+                    with ea2:
+                        new_name_input = st.text_input(
+                            "Save as",
+                            value=chosen_tmpl.stem + "_copy",
+                            key=f"saveas_{chosen_tmpl_name}",
+                            label_visibility="collapsed",
+                            placeholder="New template name…",
+                        )
+                    with ea3:
+                        if st.button("📋 Save as New", use_container_width=True,
+                                     key=f"saveas_btn_{chosen_tmpl_name}"):
+                            dest = TEMPLATES_DIR / f"{new_name_input.strip()}{suffix}"
+                            write_template(dest, edited_content)
+                            st.success(f"Saved as {dest.name}")
+                            st.rerun()
+
+            # ── Excel viewer (read-only + open) ───────────────────────────────
+            elif suffix == ".xlsx":
+                try:
+                    xl = pd.ExcelFile(chosen_tmpl)
+                    sheet_names = xl.sheet_names
+                    chosen_sheet = st.selectbox("Sheet", sheet_names, key="xl_sheet") \
+                        if len(sheet_names) > 1 else sheet_names[0]
+                    sheet_df = pd.read_excel(chosen_tmpl, sheet_name=chosen_sheet, dtype=str).fillna("")
+                    st.dataframe(sheet_df, use_container_width=True, hide_index=True)
+                    st.caption("Edit Excel files in Excel to preserve formulas and formatting.")
+                except Exception as e:
+                    st.error(f"Could not read Excel file: {e}")
+
+                if st.button("Open in Excel", key=f"open_xl_{chosen_tmpl_name}"):
+                    open_file(chosen_tmpl)
+
+            # ── CSV template editor ───────────────────────────────────────────
+            elif suffix == ".csv":
+                csv_df = pd.read_csv(chosen_tmpl, dtype=str).fillna("")
+                edited_csv = st.data_editor(
+                    csv_df, use_container_width=True, hide_index=True,
+                    num_rows="dynamic", key=f"csv_editor_{chosen_tmpl_name}",
+                )
+                ca1, ca2, ca3 = st.columns([2, 3, 2])
+                with ca1:
+                    if st.button("💾 Save", use_container_width=True,
+                                 key=f"save_csv_{chosen_tmpl_name}"):
+                        edited_csv.to_csv(chosen_tmpl, index=False)
+                        st.success(f"Saved {chosen_tmpl_name}")
+                with ca2:
+                    csv_new_name = st.text_input(
+                        "Save as", value=chosen_tmpl.stem + "_copy",
+                        key=f"csv_saveas_{chosen_tmpl_name}",
+                        label_visibility="collapsed",
+                        placeholder="New template name…",
+                    )
+                with ca3:
+                    if st.button("📋 Save as New", use_container_width=True,
+                                 key=f"csv_saveas_btn_{chosen_tmpl_name}"):
+                        dest = TEMPLATES_DIR / f"{csv_new_name.strip()}.csv"
+                        edited_csv.to_csv(dest, index=False)
+                        st.success(f"Saved as {dest.name}")
+                        st.rerun()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
