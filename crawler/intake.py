@@ -13,7 +13,7 @@ import sys
 import requests
 
 DOWNLOAD_TIMEOUT = 60   # seconds per file
-SHRED_TIMEOUT = 300     # seconds per PDF (Gemini call)
+SHRED_TIMEOUT = 900     # seconds per PDF (Claude call; long solicitations at high effort can take several minutes)
 
 
 def _filename_from_headers(headers, fallback):

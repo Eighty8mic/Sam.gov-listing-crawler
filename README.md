@@ -11,7 +11,7 @@ Automated federal opportunity pipeline for a **Veteran-Owned Small Business (VOS
 | **Crawler** (`main.py`) | Fetches opportunities from the SAM.gov v2 API across 22 NAICS codes, deduplicates, and appends to `data/leads.csv` |
 | **Watcher** (`watcher.py`) | Tracks specific solicitation numbers for status changes (presol → RFQ, new attachments, deadline shifts) and sends HTML email alerts |
 | **Deadline Alerts** | Fires countdown reminders at configurable thresholds (default: 7 / 3 / 1 day before response deadline) — each threshold fires once per notice |
-| **RFP Shredder** | When new documents post, auto-downloads PDFs and extracts a compliance-requirements matrix CSV via Google Gemini |
+| **RFP Shredder** | When new documents post, auto-downloads PDFs and extracts a compliance-requirements matrix CSV via Claude (`rfp_shredder/shred.py`) |
 | **Dashboard** (`dashboard.py`) | 5-tab Streamlit UI — Overview, Leads browser, Watchboard, Documents viewer/editor, Pipeline approval |
 
 ---
